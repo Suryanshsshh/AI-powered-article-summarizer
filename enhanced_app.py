@@ -1,7 +1,7 @@
 import streamlit as st
 import requests
 from bs4 import BeautifulSoup
-from transformers import pipeline
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 import torch
 import re
 import time
@@ -129,25 +129,66 @@ def extract_article_content(url):
         st.error(f"Error extracting content: {str(e)}")
         return None
 
-def summarize_text(text, model_name, max_length, min_length):
-    """Summarize text using specified model."""
-    try:
-        device = 0 if torch.cuda.is_available() else -1
-        summarizer = pipeline("summarization", model=model_name, device=device)
+@st.cache_resource(show_spinner=False)
+def load_model_and_tokenizer(model_name):
+    """Load model and tokenizer once and cache them for the Streamlit session."""
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+    return model, tokenizer
 
-        # Split long text into chunks if necessary
-        if len(text) > 4000:
-            chunks = [text[i:i+4000] for i in range(0, len(text), 3500)]
-            summaries = []
-            for chunk in chunks:
-                if len(chunk.strip()) > 100:
-                    summary = summarizer(chunk, max_length=max_length//len(chunks),
-                                       min_length=min_length//len(chunks), do_sample=False)
-                    summaries.append(summary[0]['summary_text'])
-            return ' '.join(summaries)
-        else:
-            summary = summarizer(text, max_length=max_length, min_length=min_length, do_sample=False)
-            return summary[0]['summary_text']
+
+def chunk_text(text, chunk_size=4000, overlap=200):
+    """Split long text into overlapping chunks for summarization."""
+    if len(text) <= chunk_size:
+        return [text]
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = min(start + chunk_size, len(text))
+        chunks.append(text[start:end])
+        start = end - overlap
+        if start < 0:
+            start = 0
+    return chunks
+
+
+def summarize_text(text, model_name, max_length, min_length):
+    """Summarize text using the specified seq2seq model."""
+    try:
+        model, tokenizer = load_model_and_tokenizer(model_name)
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = model.to(device)
+
+        # Chunk text to avoid token limits
+        chunks = chunk_text(text, chunk_size=4000, overlap=200)
+        summaries = []
+
+        for chunk in chunks:
+            if not chunk.strip():
+                continue
+
+            inputs = tokenizer(
+                chunk,
+                return_tensors="pt",
+                truncation=True,
+                max_length=tokenizer.model_max_length,
+            )
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+
+            outputs = model.generate(
+                **inputs,
+                max_length=max_length,
+                min_length=min_length,
+                num_beams=4,
+                early_stopping=True,
+                no_repeat_ngram_size=3,
+            )
+
+            summary = tokenizer.decode(outputs[0], skip_special_tokens=True)
+            summaries.append(summary)
+
+        return " ".join(summaries)
+
     except Exception as e:
         st.error(f"Error during summarization: {str(e)}")
         return None
