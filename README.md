@@ -54,6 +54,9 @@ User Input (URL) → Web Scraping → Content Extraction → AI Summarization �
 3. Select your preferred AI model and summary length
 4. Click "Summarize Article" to generate the summary
 
+## How to Run the Project
+- streamlit run enhanced_app.py
+
 ## Model Information
 
 - **Facebook BART Large CNN**: High-quality summarization, good for news articles
